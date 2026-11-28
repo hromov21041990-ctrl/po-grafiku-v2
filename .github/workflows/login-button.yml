@@ -2,9 +2,10 @@ name: Login button regression
 on:
   pull_request:
     paths:
-      - 'index.html'
-      - 'login.html'
-      - 'tests/login-button.test.cjs'
+      - 'frontend/src/app/workspace.js'
+      - 'frontend/src/features/auth/**'
+      - 'frontend/src/features/schedule/scheduleApi.js'
+      - 'tests/frontend/login-button.test.cjs'
       - '.github/workflows/login-button.yml'
   workflow_dispatch:
 permissions:
@@ -18,4 +19,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node tests/login-button.test.cjs
+      - run: node tests/frontend/login-button.test.cjs

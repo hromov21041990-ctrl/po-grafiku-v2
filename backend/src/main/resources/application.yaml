@@ -1,0 +1,26 @@
+spring:
+  application:
+    name: pografiku
+  datasource:
+    url: ${PG_JDBC_URL:jdbc:postgresql://localhost:5432/pografiku}
+    username: ${PG_USERNAME:pografiku}
+    password: ${PG_PASSWORD:}
+  liquibase:
+    change-log: classpath:/db/changelog/main.yaml
+  mail:
+    properties:
+      "mail.smtp.connectiontimeout": 5000
+      "mail.smtp.timeout": 5000
+      "mail.smtp.writetimeout": 5000
+server:
+  address: ${PG_BIND_ADDRESS:127.0.0.1}
+  port: ${PG_API_PORT:8080}
+  servlet:
+    session:
+      cookie:
+        http-only: true
+        secure: ${PG_SECURE_COOKIES:true}
+        same-site: strict
+pografiku:
+  public-url: ${PG_PUBLIC_URL:http://localhost:5173}
+  mail-from: ${PG_MAIL_FROM:}

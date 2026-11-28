@@ -2,9 +2,12 @@ name: Admin shift removal regression
 on:
   pull_request:
     paths:
-      - 'index.html'
-      - 'login.html'
-      - 'tests/admin-remove-shift.test.cjs'
+      - 'frontend/src/app/workspace.js'
+      - 'frontend/src/features/schedule/Calendar.jsx'
+      - 'frontend/src/app/AppPage.jsx'
+      - 'frontend/src/styles/app.css'
+      - 'frontend/src/features/schedule/scheduleApi.js'
+      - 'tests/frontend/admin-remove-shift.test.cjs'
       - '.github/workflows/admin-remove-shift.yml'
   workflow_dispatch:
 permissions:
@@ -19,4 +22,4 @@ jobs:
         with:
           node-version: '22'
       - name: Test admin shift removal without modifying live data
-        run: node tests/admin-remove-shift.test.cjs
+        run: node tests/frontend/admin-remove-shift.test.cjs

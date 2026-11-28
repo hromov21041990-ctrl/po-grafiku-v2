@@ -1,12 +1,11 @@
-name: Mobile installation download checks
+name: Mobile installation checks
 on:
   pull_request:
     paths:
-      - 'index.html'
-      - 'login.html'
-      - 'install.*'
-      - 'downloads/**'
-      - 'tests/mobile-install.test.cjs'
+      - 'frontend/install.html'
+      - 'frontend/src/features/auth/AuthScreen.jsx'
+      - 'frontend/src/styles/install.css'
+      - 'tests/frontend/mobile-install.test.cjs'
       - '.github/workflows/mobile-install.yml'
 permissions:
   contents: read
@@ -19,4 +18,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node tests/mobile-install.test.cjs
+      - run: node tests/frontend/mobile-install.test.cjs
