@@ -10,15 +10,11 @@ record ScheduleRequest(String action, String name, List<String> employees, Point
                        UUID pointId, Long expectedVersion, String date, Integer position, Integer employeeIndex,
                        String kind, String start, String end, String jobRoleId, UUID id, String employee,
                        String operation, String week, String period, BigDecimal amount, String code, String login,
-                       String password, String newPassword, String memberRole, Boolean rotateRecovery,
-                       String recoveryCode, Transport transport) {
-    record Transport(String token) {}
+                       String password, String newPassword, Boolean rotateRecovery,
+                       String recoveryCode, String from, String to, String note, UUID memberId) {
 
     PointSettings settings() {
         return new PointSettings(employees, config, rates, jobRoles, employeeRoles);
     }
 
-    String session() {
-        return transport == null ? null : transport.token();
-    }
 }

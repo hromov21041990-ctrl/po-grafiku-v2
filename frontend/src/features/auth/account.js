@@ -46,8 +46,11 @@ function notify(event, session) {
 export default {
   adminAccess: () => call('access', {}, '/api/admin'),
   adminDashboard: month => call('dashboard', { month: `${month}-01` }, '/api/admin'),
+  signInServiceAdmin: (login, password) => call('login', { login, password }, '/api/admin/session'),
+  signOutServiceAdmin: () => call('logout', {}, '/api/admin/session'),
   auth: {
     getSession,
+    getSignedInSession: () => call('session'),
     signUp: ({ email, password }) => call('signup', { email, password }),
     async signInWithPassword({ email, password }) {
       const result = await call('login', { email, password });

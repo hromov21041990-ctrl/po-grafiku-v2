@@ -1,51 +1,67 @@
 import { E } from '../../shared/dom.js';
-import { esc } from '../../shared/format.js';
+import { esc, rub } from '../../shared/format.js';
+import { defaultHours, weekdays } from '../schedule/workHours.js';
 
-export function createPointSettings({ getPoint, mutate }) {
+export function createPointSettings({ getPoint, mutate, appConfirm, appNotice, isSaving }) {
   let editVersion = null;
+  let jobDraft = null;
+  let jobSaving = false;
+  const jobDialog = E('jobRoleDialog');
 
-  function days(id) {
-    return [...E(id).querySelectorAll('input:checked')].map(input => Number(input.value));
+  function rows(id) {
+    return [...E(id).querySelectorAll('[data-work-day]')];
   }
 
-  function dayUI(id, checked) {
-    const labels = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
-    E(id).innerHTML = labels.map((label, index) =>
-      '<label style="display:inline-block"><input type="checkbox" value="' + index + '" '
-      + (checked.includes(index) ? 'checked' : '') + '>' + label + '</label> '
-    ).join('');
+  function toggleDay(row, enabled) {
+    row.querySelectorAll('input[type=time]').forEach(input => { input.disabled = !enabled; });
   }
 
-  function list(id) {
-    return E(id).value.split('\n').map(text => text.trim()).filter(Boolean);
+  for (const id of ['createWorkHours', 'editWorkHours']) {
+    E(id).addEventListener('change', event => {
+      if (event.target.matches('.work-hours-enabled')) {
+        toggleDay(event.target.closest('[data-work-day]'), event.target.checked);
+      }
+    });
   }
 
-  function namesFill() {
-    const names = list('names');
-    const count = Math.min(50, Math.max(1, Number(E('count').value) || 1));
-    E('names').value = Array.from({ length: count }, (_, index) => names[index] || 'Сотрудник ' + (index + 1)).join('\n');
-    renderCreateEmployeeRoles();
+  function showWorkHours(id, workHours) {
+    for (const row of rows(id)) {
+      const hours = workHours.find(item => item.day === Number(row.dataset.workDay));
+      const enabled = Boolean(hours);
+      row.querySelector('.work-hours-enabled').checked = enabled;
+      row.querySelector('.work-hours-open').value = hours?.opens ?? defaultHours.opens;
+      row.querySelector('.work-hours-close').value = hours?.closes ?? defaultHours.closes;
+      toggleDay(row, enabled);
+    }
+  }
+
+  function pointConfig(positionsId, hoursId) {
+    const positions = Number(E(positionsId).value);
+    if (!Number.isInteger(positions) || positions < 1 || positions > 10) {
+      throw Error('Укажите от 1 до 10 мест в смене.');
+    }
+    const workHours = rows(hoursId).filter(row => row.querySelector('.work-hours-enabled').checked).map(row => {
+      const day = Number(row.dataset.workDay);
+      const opens = row.querySelector('.work-hours-open').value;
+      const closes = row.querySelector('.work-hours-close').value;
+      if (!opens || !closes || opens >= closes) {
+        throw Error(weekdays[day] + '. Время закрытия должно быть позже времени открытия.');
+      }
+      return { day, opens, closes };
+    });
+    if (!workHours.length) throw Error('Выберите хотя бы один рабочий день.');
+    return { positions, workHours };
   }
 
   function initializePointForm() {
-    dayUI('days', [0, 1, 2, 3, 4, 5, 6]);
-    namesFill();
-    addCreateJobRole();
-    E('count').addEventListener('change', namesFill);
+    showWorkHours('createWorkHours', weekdays.map((_, day) => ({ day, ...defaultHours })));
   }
 
   function createPointPayload() {
     return {
       name: E('name').value,
-      employees: list('names'),
-      config: {
-        positions: Number(E('positions').value),
-        opens: E('opens').value,
-        closes: E('closes').value,
-        days: days('days'),
-        payrollMode: E('createPayMode').value,
-      },
-      ...createRolePayload(),
+      config: pointConfig('positions', 'createWorkHours'),
+      jobRoles: [],
     };
   }
 
@@ -54,110 +70,136 @@ export function createPointSettings({ getPoint, mutate }) {
     editVersion = point.version;
     E('editName').value = point.name;
     E('editPositions').value = point.config.positions;
-    E('editOpens').value = point.config.opens;
-    E('editCloses').value = point.config.closes;
-    E('editNames').value = point.employees.join('\n');
-    E('payMode').value = point.config.payrollMode || 'weekly';
     renderJobRoles();
-    dayUI('editDays', point.config.days);
+    showWorkHours('editWorkHours', point.config.workHours);
   }
 
-  function addCreateJobRole(){
-   const root=E('createJobRoles'),row=document.createElement('div');
-   row.className='job-entry';row.dataset.id='role-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
-   row.innerHTML='<input class="job-name" maxlength="80" placeholder="Должность" aria-label="Название должности">'+
-   '<input class="job-shift" type="number" min="1" step=".01" placeholder="₽ / смена" aria-label="Ставка за смену">'+
-   '<input class="job-half" type="number" min="1" step=".01" placeholder="₽ / полсмены" aria-label="Ставка за полсмены">'+
-   '<input class="job-hour" type="number" min="1" step=".01" placeholder="₽ / час" aria-label="Ставка за час">'+
-   '<button type="button" aria-label="Удалить должность">×</button>';
-   row.querySelector('button').onclick=()=>{row.remove();renderCreateEmployeeRoles()};
-   row.querySelectorAll('input').forEach(el=>el.addEventListener('input',renderCreateEmployeeRoles));
-   root.appendChild(row);renderCreateEmployeeRoles();
+  function renderJobRoles() {
+    E('editJobRoles').innerHTML = getPoint().jobRoles.map(role => `
+      <tr>
+        <td>${esc(role.name)}</td>
+        <td>${rub(role.shift)}</td>
+        <td>${rub(role.half)}</td>
+        <td>${rub(role.hour)}</td>
+        <td><div class="job-row-actions">
+          <button type="button" class="employee-action" data-job-edit="${esc(role.id)}" aria-label="Редактировать должность ${esc(role.name)}" title="Редактировать должность">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 16 12-12a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Zm10-10 3 3"/></svg>
+          </button>
+          <button type="button" class="employee-action" data-job-delete="${esc(role.id)}" aria-label="Удалить должность ${esc(role.name)}" title="Удалить должность">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>
+          </button>
+        </div></td>
+      </tr>`).join('');
   }
-  function renderCreateEmployeeRoles(){
-   const container=E('createEmployeeRoles');if(!container)return;
-   const previous=Object.fromEntries([...container.querySelectorAll('select')].map(x=>[x.dataset.name,x.value]));
-   const roles=[...E('createJobRoles').querySelectorAll('.job-entry')].map(x=>({id:x.dataset.id,name:x.querySelector('.job-name').value.trim()})).filter(x=>x.name);
-   container.innerHTML=list('names').map(name=>'<div class="mapping-row"><span>'+esc(name)+'</span><select data-name="'+esc(name)+'"><option value="">Выберите должность</option>'+roles.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name)+'</option>').join('')+'</select></div>').join('');
-   container.querySelectorAll('select').forEach(x=>{if(previous[x.dataset.name]&&[...x.options].some(o=>o.value===previous[x.dataset.name]))x.value=previous[x.dataset.name]});
+
+  function addJobRoleRow(role = null) {
+    const point = getPoint();
+    if (!point || isSaving() || jobDialog.open) return;
+    jobDraft = { pointId: point.id, version: point.version, roleId: role?.id };
+    E('jobRoleTitle').textContent = role ? 'Редактировать должность' : 'Добавить должность';
+    E('jobRoleSave').textContent = role ? 'Сохранить' : 'Добавить';
+    E('jobNameInput').value = role?.name ?? '';
+    E('jobShiftInput').value = role?.shift ?? '';
+    E('jobHalfInput').value = role?.half ?? '';
+    E('jobHourInput').value = role?.hour ?? '';
+    E('jobRoleError').textContent = '';
+    jobDialog.showModal();
+    E('jobNameInput').focus();
   }
-  function createRolePayload(){
-   const roles=[...E('createJobRoles').querySelectorAll('.job-entry')].map(x=>({id:x.dataset.id,name:x.querySelector('.job-name').value.trim(),shift:Number(x.querySelector('.job-shift').value),half:Number(x.querySelector('.job-half').value),hour:Number(x.querySelector('.job-hour').value)}));
-   if(!roles.length||roles.some(x=>x.name.length<2||!['shift','half','hour'].every(k=>Number.isFinite(x[k])&&x[k]>0&&x[k]<=1000000)))throw Error('Добавьте должность и заполните три ставки.');
-   const mapping=Object.fromEntries([...E('createEmployeeRoles').querySelectorAll('select')].filter(x=>x.value).map(x=>[x.dataset.name,x.value]));
-   if(Object.keys(mapping).length!==list('names').length)throw Error('Выберите должность каждому сотруднику.');
-   return {jobRoles:roles,employeeRoles:mapping,rates:{shift:roles[0].shift,half:roles[0].half,hour:roles[0].hour}};
+
+  function currentDraft(point, draft) {
+    return point && point.id === draft.pointId && point.version === draft.version;
   }
-  function roleListFromForm(){
-   return [...E('editJobRoles').querySelectorAll('.job-entry')].map(el=>({id:el.dataset.id,name:el.querySelector('.job-name').value.trim(),shift:Number(el.querySelector('.job-shift').value),half:Number(el.querySelector('.job-half').value),hour:Number(el.querySelector('.job-hour').value)}));
+
+  function saveJobs(point, roles) {
+    return mutate('settings', {
+      name: point.name,
+      config: { positions: point.config.positions, workHours: point.config.workHours },
+      jobRoles: roles,
+      employeeRoles: collectEmployeeRoles(point, roles),
+    });
   }
-  function addJobRoleRow(role){
-   const r=role||{id:'job-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8),name:'',shift:'',hour:''};
-   const wrap=document.createElement('div');wrap.className='job-entry';wrap.dataset.id=r.id;
-   wrap.innerHTML='<input class="job-name" maxlength="80" placeholder="Название должности" aria-label="Название должности">'+
-   '<input class="job-shift" type="number" min="1" max="1000000" step="0.01" placeholder="₽ / смена" aria-label="Ставка за смену">'+
-   '<input class="job-half" type="number" min="1" max="1000000" step="0.01" placeholder="₽ / полсмены" aria-label="Ставка за полсмены">'+
-   '<input class="job-hour" type="number" min="1" max="1000000" step="0.01" placeholder="₽ / час" aria-label="Ставка за час">'+
-   '<button type="button" title="Удалить должность">×</button>';
-   wrap.querySelector('.job-name').value=r.name;
-   wrap.querySelector('.job-shift').value=r.shift;
-   wrap.querySelector('.job-half').value=r.half??Number((Number(r.shift)/2).toFixed(2));
-   wrap.querySelector('.job-hour').value=r.hour;
-   wrap.querySelector('button').onclick=()=>{wrap.remove();renderEmployeeRoleMapping()};
-   wrap.querySelectorAll('input').forEach(el=>el.addEventListener('input',()=>renderEmployeeRoleMapping()));
-   E('editJobRoles').appendChild(wrap);
-   renderEmployeeRoleMapping();
-  }
-  function renderJobRoles(){
-   E('editJobRoles').innerHTML='';
-   (getPoint().jobRoles||[]).forEach(r=>addJobRoleRow(r));
-   renderEmployeeRoleMapping(true);
-  }
-  function renderEmployeeRoleMapping(reset=false){
-   const roles=roleListFromForm().filter(r=>r.name);
-   const container=E('editEmployeeRoles');
-   const selected=reset?{}:Object.fromEntries([...container.querySelectorAll('select')].map(x=>[x.dataset.name,x.value]));
-   const names=list('editNames');
-   container.innerHTML=names.map(n=>'<div class="mapping-row"><span>'+esc(n)+'</span><select data-name="'+esc(n)+'"><option value="">Без должности</option>'+
-   roles.map(r=>'<option value="'+esc(r.id)+'">'+esc(r.name)+'</option>').join('')+'</select></div>').join('');
-   container.querySelectorAll('select').forEach(el=>{
-    const roleId=selected[el.dataset.name]??getPoint().employeeRoles[el.dataset.name]??'';
-    if([...el.options].some(o=>o.value===roleId))el.value=roleId;
-   });
-  }
-  function collectJobRoles(){
-   const roles=roleListFromForm(),names=list('editNames');
-   if(roles.some(r=>r.name.length<2||!Number.isFinite(r.shift)||r.shift<=0||!Number.isFinite(r.half)||r.half<=0||!Number.isFinite(r.hour)||r.hour<=0))throw Error('Заполните название и обе ставки для каждой должности либо удалите пустую строку.');
-   if(new Set(roles.map(r=>r.name.toLocaleLowerCase('ru'))).size!==roles.length)throw Error('Названия должностей должны быть уникальными.');
-   if(names.length<1)throw Error('Добавьте хотя бы одного сотрудника.');
-   return roles;
-  }
-  function collectEmployeeRoles(){
-   return Object.fromEntries([...E('editEmployeeRoles').querySelectorAll('select')].filter(el=>el.value).map(el=>[el.dataset.name,el.value]));
+
+  E('jobRoleForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!jobDraft || jobSaving || isSaving()) return;
+    const point = getPoint();
+    if (!currentDraft(point, jobDraft)) {
+      E('jobRoleError').textContent = 'Данные точки изменились. Откройте окно заново.';
+      return;
+    }
+    const role = {
+      id: jobDraft.roleId || 'job-' + crypto.randomUUID(),
+      name: E('jobNameInput').value.trim(),
+      shift: Number(E('jobShiftInput').value),
+      half: Number(E('jobHalfInput').value),
+      hour: Number(E('jobHourInput').value),
+    };
+    if (role.name.length < 2) {
+      E('jobRoleError').textContent = 'Название должно содержать хотя бы два символа.';
+      return;
+    }
+    const others = point.jobRoles.filter(item => item.id !== role.id);
+    if (others.some(item => item.name.toLocaleLowerCase('ru') === role.name.toLocaleLowerCase('ru'))) {
+      E('jobRoleError').textContent = 'Должность с таким названием уже существует.';
+      return;
+    }
+    const roles = jobDraft.roleId ? point.jobRoles.map(item => item.id === role.id ? role : item) : [...others, role];
+    jobSaving = true;
+    E('jobRoleSave').disabled = true;
+    E('jobRoleCancel').disabled = true;
+    try {
+      if (await saveJobs(point, roles)) jobDialog.close();
+      else if (jobDialog.open) E('jobRoleError').textContent = E('status').textContent || 'Не удалось сохранить должность.';
+    } finally {
+      jobSaving = false;
+      E('jobRoleSave').disabled = false;
+      E('jobRoleCancel').disabled = false;
+    }
+  });
+
+  jobDialog.addEventListener('close', () => { jobDraft = null; });
+  jobDialog.addEventListener('cancel', event => { if (jobSaving) event.preventDefault(); });
+  E('jobRoleCancel').addEventListener('click', () => { if (!jobSaving) jobDialog.close(); });
+  E('editJobRoles').addEventListener('click', async event => {
+    const button = event.target.closest('[data-job-edit], [data-job-delete]');
+    const point = getPoint();
+    if (!button || !point || isSaving()) return;
+    const role = point.jobRoles.find(item => item.id === (button.dataset.jobEdit ?? button.dataset.jobDelete));
+    if (!role) return;
+    if (button.dataset.jobEdit) {
+      addJobRoleRow(role);
+      return;
+    }
+    const snapshot = { pointId: point.id, version: point.version };
+    if (!await appConfirm('Удалить должность «' + role.name + '»?')) return;
+    if (!currentDraft(getPoint(), snapshot)) {
+      appNotice('Данные точки изменились. Повторите действие.');
+      return;
+    }
+    if (!isSaving() && !await saveJobs(point, point.jobRoles.filter(item => item.id !== role.id))) {
+      appNotice(E('status').textContent || 'Не удалось удалить должность.');
+    }
+  });
+
+  function collectEmployeeRoles(point, roles){
+    const roleIds = new Set(roles.map(role => role.id));
+    return Object.fromEntries(Object.entries(point.employeeRoles ?? {})
+      .filter(([name, roleId]) => point.employees.includes(name) && roleIds.has(roleId)));
   }
 
   function savePointSettings() {
     const point = getPoint();
     if (editVersion !== point.version) {
-      E('status').textContent = 'Данные точки изменились. Закройте настройки и откройте снова.';
+      E('status').textContent = 'Данные точки изменились. Откройте раздел заново.';
       return;
     }
     try {
-      const roles = collectJobRoles();
-      const mapping = collectEmployeeRoles();
-      const payrollMode = E('payMode').value;
-      if (!['weekly', 'monthly'].includes(payrollMode)) throw Error('Выберите период выплаты');
+      const roles = point.jobRoles;
+      const mapping = collectEmployeeRoles(point, roles);
       mutate('settings', {
         name: E('editName').value,
-        employees: list('editNames'),
-        config: {
-          positions: Number(E('editPositions').value),
-          opens: E('editOpens').value,
-          closes: E('editCloses').value,
-          days: days('editDays'),
-          payrollMode,
-        },
-        rates: point.rates,
+        config: pointConfig('editPositions', 'editWorkHours'),
         jobRoles: roles,
         employeeRoles: mapping,
       });
@@ -167,7 +209,7 @@ export function createPointSettings({ getPoint, mutate }) {
   }
 
   return {
-    addCreateJobRole, addJobRoleRow, createPointPayload, initializePointForm, loadPointSettings,
-    renderCreateEmployeeRoles, renderEmployeeRoleMapping, savePointSettings,
+    addJobRoleRow, createPointPayload, initializePointForm, loadPointSettings,
+    renderJobRoles, savePointSettings,
   };
 }

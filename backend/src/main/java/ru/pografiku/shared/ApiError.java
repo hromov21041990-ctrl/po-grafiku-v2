@@ -23,6 +23,10 @@ public class ApiError extends RuntimeException {
         this.details = details;
     }
 
+    HttpStatus status() {
+        return status;
+    }
+
     public static ApiError invalid(String message) {
         return new ApiError(HttpStatus.BAD_REQUEST, message);
     }

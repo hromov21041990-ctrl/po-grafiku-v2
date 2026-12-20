@@ -7,7 +7,7 @@ export function initializeUpdateNotice() {
    const notice=document.getElementById('updateNotice');
    if(!notice)return;
    try{
-    const url=new URL('./app-version.json',location.href);
+    const url=new URL('/app-version.json',location.origin);
     url.searchParams.set('check',String(Date.now()));
     const response=await fetch(url.toString(),{cache:'no-store'});
     if(!response.ok)return;

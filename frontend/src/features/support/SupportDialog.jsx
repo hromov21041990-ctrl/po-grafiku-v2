@@ -6,28 +6,31 @@ export function SupportDialog({ actions }) {
       <section className="help-dialog" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
         <header className="help-head">
           <div>
-            <span className="help-eyebrow">ПО ГРАФИКУ · БЕТА 2.0</span>
-            <h2 id="helpTitle">Помощник и поддержка</h2>
-            <p>Быстрые ответы и связь с командой проекта</p>
+            <span className="help-eyebrow hide" data-help-signed-in>ПО ГРАФИКУ · БЕТА 2.0</span>
+            <h2 id="helpTitle">Как войти и начать работу</h2>
+            <p className="hide" data-help-signed-in>Быстрые ответы и связь с командой проекта</p>
           </div>
-          <button className="help-x" type="button" onClick={() => actions.closeHelp()} aria-label="Закрыть">×</button>
+          <button className="help-x" id="helpClose" type="button" onClick={() => actions.closeHelp()} aria-label="Закрыть">×</button>
         </header>
-        <div className="help-tabs" role="tablist" aria-label="Разделы помощи">
+        <div className="help-tabs hide" data-help-signed-in role="tablist" aria-label="Разделы помощи">
           <button type="button" role="tab" id="helpGuideTab" aria-selected="true" onClick={() => actions.setHelpTab('guide')}>✨ Помощник</button>
           <button type="button" role="tab" id="helpContactTab" aria-selected="false" onClick={() => actions.setHelpTab('contact')}>✉ Написать в поддержку</button>
           <button type="button" role="tab" id="helpTicketsTab" aria-selected="false" onClick={() => actions.setHelpTab('tickets')}>Мои обращения</button>
         </div>
         <div className="help-body">
           <div id="helpGuide">
-            <p className="help-intro">Я — встроенный помощник по сервису. Выберите вопрос или найдите ответ. Если не получилось, передайте проблему поддержке.</p>
-            <label htmlFor="helpSearch">Что хотите узнать?</label>
-            <input id="helpSearch" type="search" placeholder="Например, назначить смену или восстановить пароль" onInput={() => actions.renderHelpTopics()} />
+            <div className="hide" data-help-signed-in>
+              <p className="help-intro">Я — встроенный помощник по сервису. Выберите вопрос или найдите ответ. Если не получилось, передайте проблему поддержке.</p>
+              <label htmlFor="helpSearch">Что хотите узнать?</label>
+              <input id="helpSearch" type="search" placeholder="Например, назначить смену или восстановить пароль" onInput={() => actions.renderHelpTopics()} />
+            </div>
             <div id="helpTopics" className="help-faq" />
-            <div className="help-bottom">
+            <div className="help-bottom hide" data-help-signed-in>
               <span>Не нашли ответ?</span>
               <button type="button" className="primary" onClick={() => actions.setHelpTab('contact')}>Задать вопрос поддержке →</button>
             </div>
           </div>
+          <p id="helpAccess" className="help-intro hide" role="status" />
           <form id="helpContact" className="hide" onSubmit={event => { event.preventDefault(); actions.sendSupportTicket(); }}>
             <p className="help-intro">Опишите проблему или предложите улучшение. Обращение сохранится в системе поддержки. Ответ читайте во вкладке «Мои обращения». Email нужен как контакт; автоматическая отправка писем не подключена.</p>
             <div className="help-fields">
@@ -63,7 +66,7 @@ export function SupportDialog({ actions }) {
             </div>
             <p className="help-safety">Не отправляйте пароли, токены, резервные коды и персональные данные сотрудников. До 5 обращений в час.</p>
             <p id="supportResult" className="help-result" role="status" />
-            <button id="supportSendBtn" type="submit" className="primary help-submit">Отправить обращение →</button>
+            <button id="supportSendBtn" type="submit" className="primary">Отправить обращение →</button>
           </form>
           <section id="helpTickets" className="hide" />
         </div>

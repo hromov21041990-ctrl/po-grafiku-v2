@@ -15,25 +15,23 @@ export function PayrollPanel({ actions }) {
       <section id="paySection" className="card pay-card hide">
         <div className="card-header">
           <div>
-            <h2 id="payrollTitle">Еженедельные выплаты</h2>
-            <p id="payrollSubtitle">Начисления по назначенным сменам выбранной недели</p>
+            <h2>Выплаты</h2>
           </div>
         </div>
-        <div className="payroll-mode-row">
-          <label htmlFor="payrollModeQuick">Система выплат</label>
-          <select id="payrollModeQuick" onChange={event => actions.changePayrollMode(event.currentTarget)}>
-            <option value="weekly">Еженедельно</option>
-            <option value="monthly">Ежемесячно — аванс и зарплата</option>
-          </select>
-          <small>Выбор сохраняется отдельно для этой точки.</small>
-        </div>
-        <div className="payroll-toolbar">
-          <label htmlFor="payrollMonth" id="payrollMonthBox" className="hide">Месяц расчёта <input id="payrollMonth" type="month" /></label>
-          <label htmlFor="payrollWeek" id="payrollWeekBox">Неделя расчёта <select id="payrollWeek" onChange={() => actions.renderPayroll()}><option value="current">Текущая неделя графика</option><option value="all">Весь период</option></select></label>
-          <button type="button" onClick={() => actions.exportPayroll()}>Скачать CSV</button>
-        </div>
-        <p className="payroll-note" id="payrollPeriod" />
-        <div id="pay" className="table-scroll" />
+        <form className="payroll-calculation-form" onSubmit={event => actions.createCalculation(event)}>
+          <label htmlFor="payrollFrom">Начало периода
+            <input id="payrollFrom" type="date" required />
+          </label>
+          <label htmlFor="payrollTo">Конец периода
+            <input id="payrollTo" type="date" required />
+          </label>
+          <label className="payroll-description" htmlFor="payrollNote">Назначение выплаты
+            <input id="payrollNote" placeholder="Например, зарплата за декабрь" maxLength="250" />
+          </label>
+          <button type="submit" className="primary" id="payrollCreate">Рассчитать</button>
+        </form>
+        <p id="payrollJournalStatus" className="formnote" role="status" />
+        <div id="pay" className="payroll-journal-scroll" role="region" aria-label="Журнал расчётов" tabIndex={0} />
       </section>
     </>
   );

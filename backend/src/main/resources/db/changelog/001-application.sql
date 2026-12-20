@@ -6,6 +6,7 @@ CREATE TABLE account (
     email varchar(254) NOT NULL UNIQUE,
     password_hash varchar(255) NOT NULL,
     verified boolean NOT NULL DEFAULT false,
+    owner_registration boolean NOT NULL DEFAULT true,
     created_at timestamptz NOT NULL DEFAULT now()
 );
 
@@ -41,12 +42,36 @@ CREATE TABLE point (
 );
 CREATE INDEX point_owner_idx ON point (owner_id);
 
+CREATE TABLE employee (
+    id uuid PRIMARY KEY,
+    account_id uuid UNIQUE REFERENCES account (id),
+    name varchar(80) NOT NULL
+);
+
+CREATE TABLE point_member (
+    id uuid PRIMARY KEY,
+    point_id uuid NOT NULL REFERENCES point (id) ON DELETE CASCADE,
+    employee_id uuid NOT NULL REFERENCES employee (id),
+    login varchar(40),
+    role varchar(11) NOT NULL DEFAULT 'staff' CHECK (role IN ('point_admin', 'staff')),
+    active boolean NOT NULL DEFAULT false,
+    in_roster boolean NOT NULL DEFAULT true,
+    roster_order integer NOT NULL CHECK (roster_order >= 0),
+    job_id varchar(90),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    CHECK (NOT active OR (in_roster AND login IS NOT NULL)),
+    UNIQUE (point_id, employee_id),
+    UNIQUE (point_id, login),
+    UNIQUE (point_id, id)
+);
+CREATE INDEX point_member_employee_idx ON point_member (employee_id);
+
 CREATE TABLE shift (
     id uuid PRIMARY KEY,
     point_id uuid NOT NULL REFERENCES point (id) ON DELETE CASCADE,
+    member_id uuid NOT NULL,
     shift_date date NOT NULL,
     position integer NOT NULL CHECK (position BETWEEN 0 AND 9),
-    employee varchar(80) NOT NULL,
     kind varchar(5) NOT NULL CHECK (kind IN ('shift', 'half', 'hour')),
     start_time time NOT NULL,
     end_time time NOT NULL CHECK (end_time > start_time),
@@ -54,35 +79,31 @@ CREATE TABLE shift (
     pay numeric(12,2) NOT NULL CHECK (pay >= 0),
     job_id varchar(90) NOT NULL,
     job_name varchar(80) NOT NULL,
-    UNIQUE (point_id, shift_date, position)
+    UNIQUE (point_id, shift_date, position),
+    FOREIGN KEY (point_id, member_id) REFERENCES point_member (point_id, id) ON DELETE CASCADE
 );
-
-CREATE TABLE member (
-    id uuid PRIMARY KEY,
-    point_id uuid NOT NULL REFERENCES point (id) ON DELETE CASCADE,
-    employee varchar(80) NOT NULL,
-    login varchar(40) NOT NULL,
-    role varchar(5) NOT NULL CHECK (role IN ('admin', 'staff')),
-    password_hash varchar(255) NOT NULL,
-    active boolean NOT NULL DEFAULT true,
-    must_change_password boolean NOT NULL DEFAULT true,
-    UNIQUE (point_id, employee),
-    UNIQUE (point_id, login),
-    UNIQUE (point_id, id)
-);
+CREATE INDEX shift_member_date_idx ON shift (member_id, shift_date);
 
 CREATE TABLE point_session (
     token_hash char(64) PRIMARY KEY,
     point_id uuid NOT NULL REFERENCES point (id) ON DELETE CASCADE,
-    account_id uuid REFERENCES account (id) ON DELETE CASCADE,
-    account_token_hash char(64) REFERENCES account_token (token_hash) ON DELETE CASCADE,
+    account_token_hash char(64) NOT NULL REFERENCES account_token (token_hash) ON DELETE CASCADE,
     member_id uuid,
     expires_at timestamptz NOT NULL,
-    CHECK ((account_id IS NOT NULL) <> (member_id IS NOT NULL)),
-    CHECK ((account_id IS NOT NULL) = (account_token_hash IS NOT NULL)),
-    FOREIGN KEY (point_id, member_id) REFERENCES member (point_id, id) ON DELETE CASCADE
+    FOREIGN KEY (point_id, member_id) REFERENCES point_member (point_id, id) ON DELETE CASCADE
 );
-CREATE INDEX point_session_account_idx ON point_session (account_id);
 CREATE INDEX point_session_account_token_idx ON point_session (account_token_hash);
 CREATE INDEX point_session_member_idx ON point_session (member_id);
 CREATE INDEX point_session_expiry_idx ON point_session (expires_at);
+
+CREATE TABLE point_invite (
+    token_hash char(64) PRIMARY KEY,
+    owner_id uuid NOT NULL REFERENCES account (id) ON DELETE CASCADE,
+    source_point_id uuid NOT NULL,
+    source_member_id uuid NOT NULL,
+    email varchar(254) NOT NULL,
+    grants jsonb NOT NULL,
+    expires_at timestamptz NOT NULL,
+    UNIQUE (owner_id, email),
+    FOREIGN KEY (source_point_id, source_member_id) REFERENCES point_member (point_id, id) ON DELETE CASCADE
+);

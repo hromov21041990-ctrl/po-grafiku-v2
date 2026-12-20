@@ -6,8 +6,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.OffsetDateTime;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -23,9 +21,8 @@ import ru.pografiku.shared.RequestDates;
 class Support {
     private static final Set<String> CATEGORIES = Set.of("bug", "question", "idea", "access");
     private static final Set<String> STATUSES = Set.of("new", "in_progress", "resolved");
-    private static final String UNREAD = "(admin_seen_at IS NULL OR last_user_at > admin_seen_at)";
-    private static final String COLUMNS = "id, company_code, category, title, message, contact_email, sender_role, status, support_version, "
-            + String.join(", ", java.util.stream.Stream.of("created_at", "updated_at", "last_user_at", "last_admin_at", "admin_seen_at", "user_seen_at")
+    private static final String COLUMNS = "id, company_code, category, title, message, contact_email, status, "
+            + String.join(", ", java.util.stream.Stream.of("created_at", "updated_at", "last_user_at", "last_admin_at")
                     .map(Support::wireTime).toList());
     private static final Pattern SECRET = Pattern.compile(
             "(?:bearer\\s+[a-z0-9._-]{8,}|eyJ[a-z0-9_-]{8,}\\.[a-z0-9_-]{8,}\\.[a-z0-9_-]{8,}|"
@@ -36,22 +33,15 @@ class Support {
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     record Request(String action, String category, String title, String message, String email, String pointCode,
-                   String website, String guestKey, Transport transport, UUID requestId, UUID ticketId,
-                   String status, String point, String from, String search, Integer offset, Integer eventOffset,
-                   Integer version, String seenAt) {}
-    record Transport(String token) {}
-    record Visitor(String key, String role, String code) {}
+                   String website, UUID pointId, UUID requestId, UUID ticketId,
+                   String status, String point, String from, String search, Integer offset, Integer eventOffset) {}
+    record Visitor(String key, String code) {}
     record Submitted(UUID id, boolean created) {}
-    private record State(int version, String status) {}
 
     private final JdbcClient db;
 
     Support(JdbcClient db) {
         this.db = db;
-    }
-
-    long unread() {
-        return db.sql("SELECT count(*) FROM support_ticket WHERE " + UNREAD).query(Long.class).single();
     }
 
     UUID existing(Visitor visitor, UUID request) {
@@ -70,12 +60,12 @@ class Support {
         }
         rejectSecrets(title + "\n" + message + "\n" + email);
         var inserted = db.sql("""
-                INSERT INTO support_ticket (id, requester_hash, request_id, company_code, category, title, message, contact_email, sender_role)
-                VALUES (:id, :hash, :request, :code, :category, :title, :message, :email, :role)
+                INSERT INTO support_ticket (id, requester_hash, request_id, company_code, category, title, message, contact_email)
+                VALUES (:id, :hash, :request, :code, :category, :title, :message, :email)
                 ON CONFLICT (requester_hash, request_id) DO NOTHING RETURNING id
                 """).param("id", UUID.randomUUID()).param("hash", visitor.key()).param("request", request.requestId())
                 .param("code", code).param("category", request.category()).param("title", title).param("message", message)
-                .param("email", email).param("role", visitor.role()).query(UUID.class).optional();
+                .param("email", email).query(UUID.class).optional();
         if (inserted.isEmpty()) return new Submitted(existing(visitor, request.requestId()), false);
         UUID ticket = inserted.orElseThrow();
         event(ticket, null, "user", "", "new", "created");
@@ -115,7 +105,7 @@ class Support {
         }
         String where = filters.isEmpty() ? "" : " WHERE " + String.join(" AND ", filters);
         long total = db.sql("SELECT count(*) FROM support_ticket" + where).params(params).query(Long.class).single();
-        var tickets = db.sql("SELECT " + COLUMNS + ", " + UNREAD + " AS admin_unread FROM support_ticket" + where
+        var tickets = db.sql("SELECT " + COLUMNS + " FROM support_ticket" + where
                 + " ORDER BY updated_at DESC, id LIMIT 25 OFFSET :offset").params(params).param("offset", offset(request.offset())).query().listOfRows();
         return Map.of("tickets", tickets, "total", total);
     }
@@ -132,48 +122,34 @@ class Support {
         return Map.of("ticket", ticket, "events", events.reversed(), "eventTotal", total);
     }
 
-    void seen(Request request, Visitor visitor) {
-        OffsetDateTime seen;
-        try {
-            seen = OffsetDateTime.parse(clean(request.seenAt()));
-        } catch (DateTimeParseException error) {
-            throw ApiError.invalid("Неверная дата.");
-        }
-        String column = visitor == null ? "admin_seen_at" : "user_seen_at";
-        int changed = db.sql("UPDATE support_ticket SET " + column + " = GREATEST(" + column + ", LEAST(:seen, now())) WHERE " + restriction(visitor))
-                .param("seen", seen).param("ticket", ticket(request)).params(identity(visitor)).update();
-        if (changed == 0) throw notFound();
-    }
-
     @Transactional
     public void reply(Request request, Visitor visitor) {
         boolean admin = visitor == null;
         String message = bounded(request.message(), admin ? 0 : 1, 4000);
         String requested = admin ? clean(request.status()) : "";
         if (message.isEmpty() && requested.isEmpty() || !requested.isEmpty() && !STATUSES.contains(requested)
-                || request.version() == null || request.version() < 0 || request.requestId() == null) {
+                || request.requestId() == null) {
             throw ApiError.invalid("Проверьте текст ответа и статус обращения.");
         }
         rejectSecrets(message);
-        var state = db.sql("SELECT support_version, status FROM support_ticket WHERE " + restriction(visitor) + " FOR UPDATE")
+        String currentStatus = db.sql("SELECT status FROM support_ticket WHERE " + restriction(visitor) + " FOR UPDATE")
                 .param("ticket", ticket(request)).params(identity(visitor))
-                .query((rs, row) -> new State(rs.getInt("support_version"), rs.getString("status"))).optional().orElseThrow(Support::notFound);
+                .query(String.class).optional().orElseThrow(Support::notFound);
         String sender = admin ? "admin" : "user";
         if (db.sql("SELECT EXISTS (SELECT 1 FROM support_event WHERE ticket_id = :id AND sender = :sender AND request_id = :request)")
                 .param("id", request.ticketId()).param("sender", sender).param("request", request.requestId()).query(Boolean.class).single()) return;
-        if (state.version() != request.version()) throw ApiError.conflict("Появилось новое сообщение. Обновите обращение перед отправкой.");
-        String status = state.status();
+        String status = currentStatus;
         if (admin && !requested.isEmpty()) {
             status = requested;
         } else if ((admin && status.equals("new")) || (!admin && status.equals("resolved"))) {
             status = "in_progress";
         }
         if (!message.isEmpty()) event(request.ticketId(), request.requestId(), sender, message, status, "reply");
-        if (!status.equals(state.status()) || message.isEmpty()) {
+        if (!status.equals(currentStatus) || message.isEmpty()) {
             event(request.ticketId(), message.isEmpty() ? request.requestId() : null, sender, "", status, "status");
         }
-        String timestamp = admin ? "last_admin_at = now(), admin_seen_at = now()" : "last_user_at = now()";
-        db.sql("UPDATE support_ticket SET status = :status, support_version = support_version + 1, updated_at = now(), "
+        String timestamp = admin ? "last_admin_at = now()" : "last_user_at = now()";
+        db.sql("UPDATE support_ticket SET status = :status, updated_at = now(), "
                 + timestamp + " WHERE id = :id").param("status", status).param("id", request.ticketId()).update();
     }
 

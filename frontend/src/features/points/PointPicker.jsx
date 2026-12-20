@@ -1,15 +1,15 @@
 import React from "react";
 
-export function PointPicker({ actions }) {
+export function PointPicker() {
   return (
-    <section className="card hide" id="pointPicker" style={{ marginTop: "22px" }}>
-      <h2>Мои точки</h2>
-      <p className="muted">Управляйте всеми точками из одного аккаунта.</p>
-      <div id="pointsList" className="grid-form" />
-      <div className="work-actions">
-        <button className="primary" onClick={() => actions.showPointSetup()}>+ Добавить точку</button>
-        <button onClick={() => actions.accountLogout()}>Выйти из аккаунта</button>
+    <main className="point-cabinet hide" id="pointPicker">
+      <div className="cabinet-heading">
+        <div>
+          <h1>Выберите точку</h1>
+          <p className="muted hide" id="employeePointLogin" />
+        </div>
       </div>
-    </section>
+      <div id="pointsList" className="cabinet-point-grid" />
+    </main>
   );
 }

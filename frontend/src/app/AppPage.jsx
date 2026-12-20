@@ -3,7 +3,7 @@ import { AuthScreen } from "../features/auth/AuthScreen.jsx";
 import { PointPicker } from "../features/points/PointPicker.jsx";
 import { Dashboard } from "../features/schedule/Dashboard.jsx";
 import { SupportDialog } from "../features/support/SupportDialog.jsx";
-import { FirstPasswordDialog, MemberCredentialsDialog } from "../features/team/MemberDialogs.jsx";
+import { PointMembershipDialog } from "../features/team/PointMemberships.jsx";
 
 export function AppPage({ actions, showServiceLink }) {
   return (
@@ -29,18 +29,23 @@ export function AppPage({ actions, showServiceLink }) {
             </div>
           </div>
           <div className="header-tools">
-            {showServiceLink && <a id="serviceAdminLink" className="help-top-link hide" href="admin.html" style={{ textDecoration: "none" }}>▥ Панель сервиса</a>}
-            <button type="button" className="help-top-link" aria-label="Помощник и поддержка" onClick={() => actions.openHelp('guide')}>❔ Помощник и поддержка</button>
-            <span className="topbadge">Версия 2.0 · Бета</span>
+            {showServiceLink && <a id="serviceAdminLink" className="help-top-link hide" href="/admin.html" style={{ textDecoration: "none" }}>▥ Панель сервиса</a>}
+            <a id="installAppHeader" className="header-install hide" href="/install.html" target="_blank" rel="noopener" aria-label="Установить приложение" aria-description="Открывается в новой вкладке" title="Установить приложение">
+              <span className="header-install-icon" aria-hidden="true">↓</span>
+              <span className="header-install-label">Установить<span className="header-install-detail"> приложение</span></span>
+            </a>
+            <button type="button" className="help-top-link help-access-link" id="helpHeader" aria-label="Вход и доступ" onClick={() => actions.openHelp('guide')}><span aria-hidden="true">❔ </span><span id="helpHeaderLabel">Вход и доступ</span></button>
+            <button type="button" id="accountLogoutBtn" className="header-logout hide" aria-label="Выйти из аккаунта" onClick={() => actions.accountLogout()}>
+              Выйти<span className="header-logout-detail"> из аккаунта</span>
+            </button>
           </div>
         </header>
         <AuthScreen actions={actions} />
-        <PointPicker actions={actions} />
+        <PointPicker />
         <Dashboard actions={actions} />
       </div>
-      <button type="button" className="help-fab" id="helpFab" onClick={() => actions.openHelp('guide')} aria-label="Открыть помощника и поддержку">❔ <span>Помощь</span></button>
+      <button type="button" className="help-fab hide" id="helpFab" onClick={() => actions.openHelp('guide')}><span aria-hidden="true">❔</span> <span>Помощь</span></button>
       <SupportDialog actions={actions} />
-      <FirstPasswordDialog actions={actions} />
       <div id="previewConfirmation" className="member-credentials-overlay hide">
         <section className="member-credentials-dialog" role="dialog" aria-modal="true" aria-labelledby="previewConfirmationTitle">
           <h2 id="previewConfirmationTitle">Подтвердите действие</h2>
@@ -51,8 +56,8 @@ export function AppPage({ actions, showServiceLink }) {
           </div>
         </section>
       </div>
-      <div id="previewNotice" hidden role="status" style={{ position: "fixed", bottom: "20px", left: "16px", right: "16px", zIndex: "350", padding: "16px", borderRadius: "12px", background: "#0F2D3D", color: "white" }} />
-      <MemberCredentialsDialog actions={actions} />
+      <div id="previewNotice" hidden role="status" style={{ position: "fixed", bottom: "20px", left: "16px", right: "16px", zIndex: "350", padding: "16px", borderRadius: "12px", background: "#0F2D3D", color: "white", pointerEvents: "none" }} />
+      <PointMembershipDialog actions={actions} />
       <div id="updateNotice" hidden role="status">
         <span>Доступна новая версия «По графику».</span>
         <button type="button" onClick={() => actions.updateAppNow()}>Обновить</button>

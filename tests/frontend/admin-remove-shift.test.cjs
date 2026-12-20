@@ -18,10 +18,10 @@ function harness(){
  const d=controller.indexOf('function paid(',c);
  assert.ok(a>=0&&b>a&&c>b&&d>c,'Missing shift handlers in workspace.js');
  const shift={id:'sample-shift',employee:'Тестовый сотрудник',date:'2026-10-22',start:'10:00',end:'15:00',position:0};
- const point={role:'admin',version:3,schedule:[shift]};
+ const point={id:'synthetic-point',role:'point_admin',version:3,schedule:[shift]};
  const notices=[], calls=[], confirms=[];
  const context={
-  s:point,token:'synthetic-session',mutateBusy:false,
+  s:point,pointRevision:1,mutateBusy:false,
   appNotice:(s)=>{notices.push(s)},
   appConfirm:async(text)=>{confirms.push(text);return context.accept},
   accept:true,
@@ -46,6 +46,7 @@ async function check(){
  assert.equal(v.calls.length,1);
  assert.equal(v.calls[0].action,'remove');
  assert.equal(v.calls[0].p.id,'sample-shift');
+ assert.equal(v.calls[0].p.pointId,'synthetic-point');
  assert.equal(v.calls[0].p.expectedVersion,3);
  assert.equal(v.context.s.schedule.length,0);
  assert.equal(v.context.draws,1);

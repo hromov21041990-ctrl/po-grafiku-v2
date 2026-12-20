@@ -1,5 +1,8 @@
 package ru.pografiku.schedule;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalTime;
@@ -13,9 +16,39 @@ import ru.pografiku.shared.ApiError;
 
 record PointSettings(List<String> employees, Config config, Rates rates, List<Job> jobRoles,
                      Map<String, String> employeeRoles) {
-    record Config(int positions, String opens, String closes, List<Integer> days, String payrollMode) {
+    record Stored(Config config, Rates rates, List<Job> jobRoles) {
+        PointSettings withRoster(List<PointRoster.Member> roster) {
+            var ordered = roster.stream().filter(PointRoster.Member::inRoster).toList();
+            var jobs = new java.util.LinkedHashMap<String, String>();
+            for (var member : ordered) if (member.jobId() != null) jobs.put(member.name(), member.jobId());
+            return new PointSettings(ordered.stream().map(PointRoster.Member::name).toList(), config, rates, jobRoles, jobs);
+        }
+    }
+
+    Stored stored() { return new Stored(config, rates, jobRoles); }
+    record WorkDay(Integer day, String opens, String closes) {}
+
+    record Config(int positions, List<WorkDay> workHours, String payrollMode) {
+        @JsonCreator
+        static Config fromJson(@JsonProperty("positions") int positions,
+                               @JsonProperty("workHours") List<WorkDay> workHours,
+                               @JsonProperty("payrollMode") String payrollMode,
+                               @JsonProperty("days") List<Integer> days,
+                               @JsonProperty("opens") String opens,
+                               @JsonProperty("closes") String closes) {
+            // Older points stored a single interval together with the list of working days.
+            if (workHours == null && days != null) {
+                workHours = days.stream().map(day -> new WorkDay(day, opens, closes)).toList();
+            }
+            return new Config(positions, workHours, payrollMode);
+        }
+
         Config withPayrollMode(String mode) {
-            return new Config(positions, opens, closes, days, mode);
+            return new Config(positions, workHours, mode);
+        }
+
+        WorkDay hoursFor(int day) {
+            return workHours.stream().filter(hours -> hours.day() == day).findFirst().orElse(null);
         }
     }
 
@@ -33,7 +66,7 @@ record PointSettings(List<String> employees, Config config, Rates rates, List<Jo
     }
 
     static PointSettings validate(PointSettings settings) {
-        if (settings == null || settings.employees == null || settings.employees.isEmpty() || settings.employees.size() > 50
+        if (settings == null || settings.employees == null || settings.employees.size() > 50
                 || settings.jobRoles == null || settings.jobRoles.size() > 40
                 || settings.employeeRoles == null || settings.config == null) {
             throw ApiError.invalid("Заполните настройки точки и должности.");
@@ -59,10 +92,9 @@ record PointSettings(List<String> employees, Config config, Rates rates, List<Jo
             throw ApiError.invalid("Проверьте должности сотрудников.");
         }
         Rates rates = settings.rates;
-        if (jobs.isEmpty()) {
-            if (rates == null) throw ApiError.invalid("Укажите ставки оплаты.");
+        if (jobs.isEmpty() && rates != null) {
             rates = new Rates(money(rates.shift, true), money(rates.half, true), money(rates.hour, true));
-        } else {
+        } else if (!jobs.isEmpty()) {
             Job first = jobs.getFirst();
             rates = new Rates(first.shift, first.half, first.hour);
         }
@@ -71,22 +103,23 @@ record PointSettings(List<String> employees, Config config, Rates rates, List<Jo
     }
 
     private static Config validateConfig(Config config) {
-        if (config.positions < 1 || config.positions > 10 || config.days == null || config.days.isEmpty()
-                || config.days.stream().anyMatch(day -> day == null || day < 0 || day > 6)
-                || new HashSet<>(config.days).size() != config.days.size() || !time(config.opens).isBefore(time(config.closes))) {
+        if (config.positions < 1 || config.positions > 10 || config.workHours == null
+                || config.workHours.isEmpty() || config.workHours.size() > 7) {
             throw ApiError.invalid("Проверьте рабочие дни, время и число мест в смене.");
         }
-        return new Config(config.positions, config.opens, config.closes, List.copyOf(config.days), mode(config.payrollMode));
+        var days = new HashSet<Integer>();
+        for (WorkDay hours : config.workHours) {
+            if (hours == null || hours.day() == null || hours.day() < 0 || hours.day() > 6 || !days.add(hours.day())
+                    || !time(hours.opens()).isBefore(time(hours.closes()))) {
+                throw ApiError.invalid("Укажите один интервал с корректным временем для каждого рабочего дня.");
+            }
+        }
+        return new Config(config.positions, List.copyOf(config.workHours),
+                mode(config.payrollMode == null ? "weekly" : config.payrollMode));
     }
 
     PointSettings withMode(String mode) {
         return new PointSettings(employees, config.withPayrollMode(mode(mode)), rates, jobRoles, employeeRoles);
-    }
-
-    PointSettings withEmployeeRole(String employee, String role) {
-        var mapping = new java.util.LinkedHashMap<>(employeeRoles);
-        mapping.put(employee, role);
-        return new PointSettings(employees, config, rates, jobRoles, mapping);
     }
 
     static String text(String value, int min, int max) {

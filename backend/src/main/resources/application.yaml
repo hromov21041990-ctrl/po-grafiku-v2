@@ -24,3 +24,6 @@ server:
 pografiku:
   public-url: ${PG_PUBLIC_URL:http://localhost:5173}
   mail-from: ${PG_MAIL_FROM:}
+  service-admin:
+    login: ${PG_SERVICE_ADMIN_LOGIN:}
+    password: ${PG_SERVICE_ADMIN_PASSWORD:}

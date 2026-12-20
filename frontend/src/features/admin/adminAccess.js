@@ -12,6 +12,5 @@ export function initializeAdminLink() {
     if (current === revision && !error && data === true) button.classList.remove('hide');
   }
 
-  client.auth.onAuthStateChange(check);
   check();
 }

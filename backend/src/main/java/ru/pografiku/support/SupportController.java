@@ -20,7 +20,7 @@ import ru.pografiku.shared.Secrets;
 
 @RestController
 class SupportController {
-    private static final Set<String> ADMIN = Set.of("adminList", "adminRead", "adminSeen", "adminCount", "adminReply");
+    private static final Set<String> ADMIN = Set.of("adminList", "adminRead", "adminReply");
     private final Support support;
     private final ServiceAdminAccess adminAccess;
     private final Accounts accounts;
@@ -40,20 +40,15 @@ class SupportController {
 
     @PostMapping(value = "/api/support", consumes = "application/json")
     ResponseEntity<?> handle(@RequestBody Support.Request request, @CookieValue(name = Accounts.COOKIE, required = false) String cookie,
+                             @CookieValue(name = ServiceAdminAccess.COOKIE, required = false) String adminCookie,
                              HttpServletRequest http) {
         if (request.action() == null) throw ApiError.invalid("Укажите действие.");
         boolean admin = ADMIN.contains(request.action());
-        var account = accounts.current(cookie);
-        if (admin && !adminAccess.isAllowed(account)) throw ApiError.forbidden();
-        Support.Visitor visitor = admin ? null : visitor(request, account);
+        if (admin && !adminAccess.isAllowed(adminCookie)) throw ApiError.forbidden();
+        Support.Visitor visitor = admin ? null : visitor(request, accounts.require(cookie));
         Object result = switch (request.action()) {
-            case "adminCount" -> Map.of("unread", support.unread());
             case "supportList", "adminList" -> support.list(request, visitor);
             case "supportRead", "adminRead" -> support.read(request, visitor);
-            case "supportSeen", "adminSeen" -> {
-                support.seen(request, visitor);
-                yield Map.of("ok", true);
-            }
             case "supportReply", "adminReply" -> {
                 if (visitor != null) {
                     limits.check("reply-user", visitor.key(), 30, 3600);
@@ -79,17 +74,15 @@ class SupportController {
     }
 
     private Support.Visitor visitor(Support.Request request, Accounts.User account) {
-        if (request.transport() != null && request.transport().token() != null) {
-            var session = points.sessionIdentity(request.transport().token());
-            String identity = session.accountId() != null ? "account:" + session.accountId() : "member:" + session.memberId();
-            return visitor(identity, session.role(), session.pointCode());
+        if (request.pointId() != null) {
+            var point = points.pointIdentity(account.id(), request.pointId());
+            String identity = point.memberId() == null ? "account:" + account.id() : "member:" + point.memberId();
+            return visitor(identity, point.pointCode());
         }
-        if (account != null) return visitor("account:" + account.id(), "owner", "");
-        if (request.guestKey() == null || !request.guestKey().matches("[a-f0-9]{64}")) throw ApiError.unauthorized();
-        return visitor("guest:" + request.guestKey(), "guest", "");
+        return visitor("account:" + account.id(), "");
     }
 
-    private Support.Visitor visitor(String identity, String role, String code) {
-        return new Support.Visitor(Secrets.digest("support:" + identity), role, code);
+    private Support.Visitor visitor(String identity, String code) {
+        return new Support.Visitor(Secrets.digest("support:" + identity), code);
     }
 }

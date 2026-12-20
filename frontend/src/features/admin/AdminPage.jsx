@@ -16,12 +16,12 @@ export function AdminPage() {
       <main>
         <section id="loginPanel" className="panel login hidden">
           <h2>Вход в панель сервиса</h2>
-          <p className="muted">Используйте свой аккаунт владельца сервиса.</p>
+          <p className="muted">Введите логин и пароль администратора сервиса.</p>
           <form id="loginForm">
-            <label htmlFor="email">Email</label>
-            <input id="email" type="email" autoComplete="username" required />
+            <label htmlFor="adminLogin">Логин</label>
+            <input id="adminLogin" autoComplete="username" required />
             <label htmlFor="password">Пароль</label>
-            <input id="password" type="password" autoComplete="current-password" required minLength="10" />
+            <input id="password" type="password" autoComplete="current-password" required />
             <button className="primary" id="loginBtn">Войти</button>
           </form>
           <p id="loginError" role="alert" />
@@ -34,7 +34,10 @@ export function AdminPage() {
               <h1>Как растёт «По графику»</h1>
               <p className="muted">Пользователи, команды и использование приложения.</p>
             </div>
-            <a className="button" href="/">← В приложение</a>
+            <div className="tools">
+              <a className="button" href="/">← В приложение</a>
+              <button type="button" id="adminLogout">Выйти</button>
+            </div>
           </div>
           <div className="tools">
             <label htmlFor="month">Период</label>
@@ -129,7 +132,6 @@ export function AdminPage() {
                     <th>Точка / ID</th>
                     <th>Сотрудники</th>
                     <th>Личные доступы</th>
-                    <th>Последний вход</th>
                   </tr>
                 </thead>
                 <tbody id="points" />
@@ -137,7 +139,26 @@ export function AdminPage() {
             </div>
             <p className="footnote">Сотрудники считаются по спискам точек: один человек в двух точках учитывается дважды. Личные доступы — только действующие аккаунты сотрудников и администраторов. Тестовые точки также входят в сводку.</p>
           </section>
-          <p className="footnote">Активность определяется по созданным сеансам входа за последние 7 дней. После удаления или истечения сеансов история входов может быть неполной. Даты и суточная статистика — по Екатеринбургу. Панель доступна только владельцу сервиса. В разделе поддержки можно отвечать на обращения и менять их статус.</p>
+          <section className="panel" aria-labelledby="loginAttemptsTitle">
+            <h2 id="loginAttemptsTitle">Журнал входов</h2>
+            <p className="muted">До 50 последних попыток входа владельцев и сотрудников за 7 дней.</p>
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Время</th>
+                    <th scope="col">Вход</th>
+                    <th scope="col">Email или логин</th>
+                    <th scope="col">Код точки</th>
+                    <th scope="col">IP</th>
+                    <th scope="col">Результат</th>
+                  </tr>
+                </thead>
+                <tbody id="loginAttempts" />
+              </table>
+            </div>
+          </section>
+          <p className="footnote">Даты и суточная статистика — по Екатеринбургу. Панель доступна только владельцу сервиса. В разделе поддержки можно отвечать на обращения и менять их статус.</p>
         </section>
       </main>
     </>

@@ -14,7 +14,7 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalTime;
-import java.time.OffsetDateTime;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -27,11 +27,13 @@ import ru.pografiku.shared.Secrets;
 
 @Service
 public class Points {
-    record Point(UUID id, String code, String name, long version, PointSettings settings, ObjectNode payroll) {}
-    record Summary(UUID id, String code, String name) {}
-    public record SessionIdentity(UUID accountId, UUID memberId, String role, String pointCode) {}
+    record Point(UUID id, String code, String name, long version, PointSettings settings,
+                 List<PointRoster.Member> roster, ObjectNode payroll) {}
+    private record PointRow(String code, String name, long version, PointSettings.Stored settings, ObjectNode payroll) {}
+    record Summary(UUID id, String code, String name, String role, String login) {}
+    public record PointIdentity(UUID memberId, String pointCode) {}
     private record Recovery(UUID pointId, UUID ownerId, String hash) {}
-    record Access(UUID point, UUID account, UUID member, String role, String employee, boolean temporary) {
+    record Access(UUID point, UUID member, String role, String employee, String code) {
         boolean owner() { return role.equals("owner"); }
 
         void requireOwner() {
@@ -39,85 +41,64 @@ public class Points {
         }
 
         void requireScheduler() {
-            if (!owner() && !role.equals("admin")) throw ApiError.forbidden();
+            if (!owner() && !role.equals("point_admin")) throw ApiError.forbidden();
         }
     }
 
     private final JdbcClient db;
     private final ObjectMapper json;
     private final Accounts accounts;
+    private final PointRoster roster;
+    private final PayrollJournal payrollJournal;
 
-    Points(JdbcClient db, ObjectMapper json, Accounts accounts) {
+    Points(JdbcClient db, ObjectMapper json, Accounts accounts, PointRoster roster, PayrollJournal payrollJournal) {
         this.db = db;
         this.json = json;
         this.accounts = accounts;
+        this.roster = roster;
+        this.payrollJournal = payrollJournal;
     }
 
-    List<Summary> list(UUID owner) {
-        return db.sql("SELECT id, code, name FROM point WHERE owner_id = :owner ORDER BY created_at, id")
-                .param("owner", owner).query(Summary.class).list();
+    List<Summary> list(UUID account) {
+        return db.sql("""
+                SELECT p.id, p.code, p.name, CASE WHEN p.owner_id = :account THEN 'owner' ELSE m.role END AS role, e.login
+                FROM point p LEFT JOIN point_member m ON m.point_id = p.id AND m.account_id = :account
+                       AND m.active AND m.in_roster
+                LEFT JOIN account e ON e.id = m.account_id
+                WHERE p.owner_id = :account OR m.id IS NOT NULL ORDER BY p.created_at, p.id
+                """).param("account", account).query(Summary.class).list();
     }
 
     @Transactional
     public Summary create(UUID owner, ScheduleRequest request) {
-        PointSettings settings = PointSettings.validate(request.settings());
-        if (settings.jobRoles().isEmpty() || settings.employeeRoles().size() != settings.employees().size()) {
-            throw ApiError.invalid("Выберите должность каждого сотрудника.");
-        }
+        PointSettings settings = PointSettings.validate(new PointSettings(List.of(), request.config(),
+                null, request.jobRoles() == null ? List.of() : request.jobRoles(), Map.of()));
         String name = PointSettings.text(request.name(), 2, 100);
         long number = db.sql("SELECT nextval('point_code_seq')").query(Long.class).single();
-        Summary point = new Summary(UUID.randomUUID(), String.format(Locale.ROOT, "pg-%06d", number), name);
+        Summary point = new Summary(UUID.randomUUID(), String.format(Locale.ROOT, "pg-%06d", number), name, "owner", null);
         db.sql("INSERT INTO point (id, owner_id, code, name, point_settings) VALUES (:id, :owner, :code, :name, CAST(:settings AS jsonb))")
                 .param("id", point.id()).param("owner", owner).param("code", point.code()).param("name", name)
-                .param("settings", json.writeValueAsString(settings)).update();
+                .param("settings", json.writeValueAsString(settings.stored())).update();
         return point;
     }
 
-    @Transactional
-    public Map<String, Object> enter(UUID owner, UUID id, String accountToken) {
-        var owns = db.sql("SELECT id FROM point WHERE id = :id AND owner_id = :owner")
-                .param("id", id).param("owner", owner).query(UUID.class).optional();
-        if (owns.isEmpty()) throw ApiError.forbidden();
-        String token = newSession(id, owner, Secrets.digest(accountToken), null);
-        return Map.of("token", token, "company", view(read(id), new Access(id, owner, null, "owner", null, false)));
+    public PointIdentity pointIdentity(UUID account, UUID point) {
+        Access access = access(account, point);
+        return new PointIdentity(access.member(), access.code());
     }
 
-    public SessionIdentity sessionIdentity(String token) {
-        Access access = access(token);
-        requirePermanent(access);
-        return new SessionIdentity(access.account(), access.member(), access.role(), read(access.point()).code());
-    }
-
-    Access access(String token) {
-        if (token == null || !token.matches("[a-f0-9]{64}")) throw ApiError.unauthorized();
+    Access access(UUID account, UUID point) {
+        if (point == null) throw ApiError.invalid("Укажите точку.");
         return db.sql("""
-                SELECT s.point_id, s.account_id, s.member_id, COALESCE(m.role, 'owner') AS role,
-                       m.employee, COALESCE(m.must_change_password, false) AS temporary
-                FROM point_session s JOIN point p ON p.id = s.point_id
-                LEFT JOIN member m ON m.id = s.member_id AND m.point_id = p.id
-                LEFT JOIN account_token t ON t.token_hash = s.account_token_hash AND t.account_id = s.account_id
-                WHERE s.token_hash = :hash AND s.expires_at > now()
-                  AND ((s.account_id = p.owner_id AND t.expires_at > now()) OR m.active)
-                """).param("hash", Secrets.digest(token)).query((rs, row) -> new Access(
-                        rs.getObject("point_id", UUID.class), rs.getObject("account_id", UUID.class),
-                        rs.getObject("member_id", UUID.class), rs.getString("role"), rs.getString("employee"),
-                        rs.getBoolean("temporary"))).optional().orElseThrow(ApiError::unauthorized);
-    }
-
-    String newSession(UUID point, UUID account, String accountTokenHash, UUID member) {
-        String token = Secrets.random(32);
-        db.sql("""
-                INSERT INTO point_session (token_hash, point_id, account_id, account_token_hash, member_id, expires_at)
-                VALUES (:hash, :point, :account, :accountToken, :member, now() + interval '24 hours')
-                """).param("hash", Secrets.digest(token)).param("point", point).param("account", account)
-                .param("accountToken", accountTokenHash).param("member", member).update();
-        return token;
-    }
-
-    void logout(String token) {
-        if (token != null) {
-            db.sql("DELETE FROM point_session WHERE token_hash = :hash").param("hash", Secrets.digest(token)).update();
-        }
+                SELECT p.owner_id = :account AS owned, m.id, m.role, a.name AS employee, p.code
+                FROM point p LEFT JOIN point_member m ON m.point_id = p.id AND m.account_id = :account
+                       AND m.active AND m.in_roster
+                LEFT JOIN account a ON a.id = m.account_id
+                WHERE p.id = :point AND (p.owner_id = :account OR m.id IS NOT NULL)
+                """).param("point", point).param("account", account).query((rs, row) -> rs.getBoolean("owned")
+                ? new Access(point, null, "owner", null, rs.getString("code"))
+                : new Access(point, rs.getObject("id", UUID.class), rs.getString("role"),
+                        rs.getString("employee"), rs.getString("code"))).optional().orElseThrow(ApiError::forbidden);
     }
 
     Point read(UUID id) {
@@ -129,29 +110,23 @@ public class Points {
     }
 
     private Point queryPoint(UUID id, boolean lock) {
-        return db.sql("SELECT id, code, name, version, point_settings, payroll FROM point WHERE id = :id" + (lock ? " FOR UPDATE" : ""))
-                .param("id", id).query((rs, row) -> new Point(id, rs.getString("code"), rs.getString("name"),
-                        rs.getLong("version"), json.readValue(rs.getString("point_settings"), PointSettings.class),
-                        json.readValue(rs.getString("payroll"), ObjectNode.class)))
-                .optional().orElseThrow(ApiError::unauthorized);
+        var row = db.sql("SELECT code, name, version, point_settings, payroll FROM point WHERE id = :id" + (lock ? " FOR UPDATE" : ""))
+                .param("id", id).query((rs, number) -> new PointRow(rs.getString("code"), rs.getString("name"),
+                        rs.getLong("version"), json.readValue(rs.getString("point_settings"), PointSettings.Stored.class),
+                        json.readValue(rs.getString("payroll"), ObjectNode.class))).optional().orElseThrow(ApiError::unauthorized);
+        var members = roster.members(id);
+        return new Point(id, row.code(), row.name(), row.version(), row.settings().withRoster(members), members, row.payroll());
     }
 
     @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
-    public Map<String, Object> load(String token) {
-        Access access = access(token);
-        requirePermanent(access);
+    public Map<String, Object> load(UUID account, UUID point) {
+        Access access = access(account, point);
         return Map.of("company", view(read(access.point()), access));
-    }
-
-    static void requirePermanent(Access access) {
-        if (access.temporary()) {
-            throw new ApiError(HttpStatus.FORBIDDEN, "Сначала замените временный пароль.",
-                    Map.of("code", "PASSWORD_CHANGE_REQUIRED", "employee", access.employee()));
-        }
     }
 
     ObjectNode view(Point point, Access access) {
         var response = json.createObjectNode();
+        response.put("id", point.id().toString());
         response.put("name", point.name()).put("code", point.code()).put("publicCode", point.code());
         response.put("version", point.version()).put("role", access.role()).put("myEmployee", access.employee());
         var settings = point.settings();
@@ -161,44 +136,64 @@ public class Points {
         response.set("employeeRoles", access.role().equals("staff") ? json.createObjectNode() : json.valueToTree(settings.employeeRoles()));
         response.set("jobRoles", access.owner() ? json.valueToTree(settings.jobRoles()) : json.valueToTree(settings.jobRoles().stream()
                 .map(job -> Map.of("id", job.id(), "name", job.name())).toList()));
-        response.set("payments", access.owner() ? point.payroll() : ownPayroll(point.payroll(), access.employee()));
-        response.set("schedule", json.valueToTree(db.sql("SELECT * FROM shift WHERE point_id = :point ORDER BY shift_date, position")
-                .param("point", point.id()).query((rs, row) -> shift(rs, access)).list()));
+        response.set("payments", payments(point, access));
+        response.set("payrollCalculations", json.valueToTree(payrollJournal.list(access)));
+        var jobNames = new HashMap<String, String>();
+        for (var job : settings.jobRoles()) jobNames.put(job.id(), job.name());
+        response.set("schedule", json.valueToTree(db.sql("""
+                SELECT s.*, e.name AS employee
+                FROM shift s JOIN point_member m ON m.id = s.member_id JOIN account e ON e.id = m.account_id
+                WHERE s.point_id = :point ORDER BY s.shift_date, s.position
+                """).param("point", point.id()).query((rs, row) -> shift(rs, access, jobNames)).list()));
         return response;
     }
 
-    private ObjectNode ownPayroll(ObjectNode payroll, String employee) {
-        ObjectNode result = json.createObjectNode();
-        for (var field : payroll.properties()) {
+    ObjectNode payments(Point point, Access access) {
+        var names = new HashMap<String, String>();
+        for (var member : point.roster()) {
+            if (access.owner() || member.id().equals(access.member())) names.put(member.id().toString(), member.name());
+        }
+        var result = json.createObjectNode();
+        for (var field : point.payroll().properties()) {
             if (field.getKey().startsWith("__") && field.getValue() instanceof ObjectNode nested) {
                 var section = result.putObject(field.getKey());
-                nested.properties().stream().filter(entry -> entry.getKey().endsWith("|" + employee))
-                        .forEach(entry -> section.set(entry.getKey(), entry.getValue()));
-            } else if (field.getKey().endsWith("|" + employee)) {
-                result.set(field.getKey(), field.getValue());
+                for (var entry : nested.properties()) {
+                    String key = displayPayrollKey(entry.getKey(), names);
+                    if (key != null) section.set(key, entry.getValue());
+                }
+            } else {
+                String key = displayPayrollKey(field.getKey(), names);
+                if (key != null) result.set(key, field.getValue());
             }
         }
         return result;
     }
 
-    private ObjectNode shift(ResultSet rs, Access access) throws SQLException {
+    private static String displayPayrollKey(String key, Map<String, String> names) {
+        int separator = key.lastIndexOf('|');
+        if (separator < 0) return null;
+        String name = names.get(key.substring(separator + 1));
+        return name == null ? null : key.substring(0, separator + 1) + name;
+    }
+
+    private ObjectNode shift(ResultSet rs, Access access, Map<String, String> jobNames) throws SQLException {
         String employee = rs.getString("employee");
+        String jobId = rs.getString("job_id");
         var result = json.createObjectNode().put("id", rs.getString("id")).put("date", rs.getString("shift_date"))
                 .put("position", rs.getInt("position")).put("employee", employee).put("kind", rs.getString("kind"))
                 .put("start", rs.getObject("start_time", LocalTime.class).toString())
                 .put("end", rs.getObject("end_time", LocalTime.class).toString())
-                .put("jobRoleId", rs.getString("job_id")).put("jobRoleName", rs.getString("job_name"));
-        if (access.owner() || employee.equals(access.employee())) {
+                .put("jobRoleId", jobId).put("jobRoleName", jobNames.getOrDefault(jobId, ""));
+        if (access.owner() || rs.getObject("member_id", UUID.class).equals(access.member())) {
             result.put("rate", rs.getBigDecimal("rate")).put("pay", rs.getBigDecimal("pay"));
         }
         return result;
     }
 
     @Transactional
-    public Map<String, Object> change(ScheduleRequest request) {
-        Point point = lock(access(request.session()).point());
-        Access access = access(request.session());
-        requirePermanent(access);
+    public Map<String, Object> change(UUID account, ScheduleRequest request) {
+        Point point = lock(access(account, request.pointId()).point());
+        Access access = access(account, point.id());
         if (request.expectedVersion() == null || request.expectedVersion() != point.version()) {
             throw ApiError.conflict("График изменился на другом устройстве. Обновите страницу.");
         }
@@ -209,12 +204,24 @@ public class Points {
             case "settings" -> {
                 access.requireOwner();
                 name = PointSettings.text(request.name(), 2, 100);
-                settings = PointSettings.validate(request.settings());
-                updateMembers(point.id(), settings);
+                // Only points already using a flat rate may keep it when no jobs are configured.
+                var flatRate = settings.jobRoles().isEmpty() ? settings.rates() : null;
+                var config = request.config() == null ? null : request.config().withPayrollMode(settings.config().payrollMode());
+                if (request.jobRoles() != null && settings.employeeRoles().values().stream()
+                        .anyMatch(id -> request.jobRoles().stream().noneMatch(job -> job != null && id.equals(job.id())))) {
+                    throw ApiError.invalid("Сначала назначьте сотрудникам другую должность.");
+                }
+                settings = PointSettings.validate(new PointSettings(settings.employees(), config,
+                        flatRate, request.jobRoles(), settings.employeeRoles()));
+                if (db.sql("SELECT EXISTS (SELECT 1 FROM shift WHERE point_id = :id AND position >= :positions)")
+                        .param("id", point.id()).param("positions", settings.config().positions()).query(Boolean.class).single()) {
+                    throw ApiError.invalid("Сначала освободите удаляемые места смен.");
+                }
+                roster.syncJobs(point.roster(), settings.employeeRoles());
             }
             case "assign" -> {
                 access.requireScheduler();
-                settings = assign(point, access, request);
+                assign(point, access, request);
             }
             case "remove" -> {
                 access.requireScheduler();
@@ -239,9 +246,9 @@ public class Points {
         db.sql("""
                 UPDATE point SET name = :name, point_settings = CAST(:settings AS jsonb),
                     payroll = CAST(:payroll AS jsonb), version = version + 1 WHERE id = :id
-                """).param("id", point.id()).param("name", name).param("settings", json.writeValueAsString(settings))
+                """).param("id", point.id()).param("name", name).param("settings", json.writeValueAsString(settings.stored()))
                 .param("payroll", json.writeValueAsString(point.payroll())).update();
-        return new Point(point.id(), point.code(), name, point.version() + 1, settings, point.payroll());
+        return read(point.id());
     }
 
     @Transactional
@@ -265,53 +272,46 @@ public class Points {
         return raw.replaceAll("(.{8})(?=.)", "$1-");
     }
 
-    private void updateMembers(UUID point, PointSettings settings) {
-        if (db.sql("SELECT EXISTS (SELECT 1 FROM shift WHERE point_id = :id AND position >= :positions)")
-                .param("id", point).param("positions", settings.config().positions()).query(Boolean.class).single()) {
-            throw ApiError.invalid("Сначала освободите удаляемые места смен.");
-        }
-        db.sql("""
-                DELETE FROM point_session WHERE member_id IN (
-                    SELECT id FROM member WHERE point_id = :id AND employee NOT IN (:employees))
-                """).param("id", point).param("employees", settings.employees()).update();
-        db.sql("UPDATE member SET active = false WHERE point_id = :id AND employee NOT IN (:employees)")
-                .param("id", point).param("employees", settings.employees()).update();
-    }
-
-    private PointSettings assign(Point point, Access access, ScheduleRequest request) {
+    private void assign(Point point, Access access, ScheduleRequest request) {
         var settings = point.settings();
         var config = settings.config();
         LocalDate date = RequestDates.parse(request.date());
-        LocalTime start = PointSettings.time(request.start());
-        LocalTime end = PointSettings.time(request.end());
+        var workDay = config.hoursFor(date.getDayOfWeek().getValue() - 1);
+        if (workDay == null) throw ApiError.invalid("В выбранный день точка не работает.");
+        String kind = request.kind() == null ? "" : request.kind();
+        boolean fullShift = kind.equals("shift");
+        LocalTime start = PointSettings.time(fullShift ? workDay.opens() : request.start());
+        LocalTime end = PointSettings.time(fullShift ? workDay.closes() : request.end());
+        if (!start.isBefore(end) || start.isBefore(PointSettings.time(workDay.opens()))
+                || end.isAfter(PointSettings.time(workDay.closes()))) {
+            throw ApiError.invalid("Время смены должно быть в пределах " + workDay.opens() + "–" + workDay.closes() + ".");
+        }
         if (request.position() == null || request.position() < 0 || request.position() >= config.positions()
-                || request.employeeIndex() == null || request.employeeIndex() < 0 || request.employeeIndex() >= settings.employees().size()
-                || !config.days().contains(date.getDayOfWeek().getValue() - 1) || !start.isBefore(end)
-                || start.isBefore(PointSettings.time(config.opens())) || end.isAfter(PointSettings.time(config.closes()))) {
-            throw ApiError.invalid("Проверьте дату, сотрудника и время смены.");
+                || request.employeeIndex() == null || request.employeeIndex() < 0 || request.employeeIndex() >= settings.employees().size()) {
+            throw ApiError.invalid("Проверьте сотрудника и место в смене.");
         }
         String employee = settings.employees().get(request.employeeIndex());
-        var job = settings.jobRoles().stream().filter(value -> value.id().equals(request.jobRoleId())).findFirst().orElse(null);
-        if (!settings.jobRoles().isEmpty() && job == null) throw ApiError.invalid("Выберите должность.");
-        if (!access.owner() && job != null && !job.id().equals(settings.employeeRoles().get(employee))) {
-            throw ApiError.forbidden();
+        UUID member = PointRoster.requireMember(point.roster(), employee);
+        String jobId = settings.employeeRoles().get(employee);
+        var job = settings.jobRoles().stream().filter(value -> value.id().equals(jobId)).findFirst().orElse(null);
+        if (!settings.jobRoles().isEmpty() && job == null) {
+            throw ApiError.invalid("Назначьте сотруднику должность в разделе «Сотрудники».");
         }
         var rates = settings.rates();
-        var base = new PointSettings.Job("", "", rates.shift(), rates.half(), rates.hour());
-        var paidAs = job == null ? base : job;
-        BigDecimal rate = paidAs.rate(request.kind() == null ? "" : request.kind());
-        BigDecimal pay = request.kind().equals("hour") ? rate.multiply(BigDecimal.valueOf(Duration.between(start, end).toMinutes()))
+        if (job == null && rates == null) throw ApiError.invalid("Сначала добавьте должность и ставки.");
+        var paidAs = job == null ? new PointSettings.Job("", "", rates.shift(), rates.half(), rates.hour()) : job;
+        BigDecimal rate = paidAs.rate(kind);
+        BigDecimal pay = kind.equals("hour") ? rate.multiply(BigDecimal.valueOf(Duration.between(start, end).toMinutes()))
                 .divide(BigDecimal.valueOf(60), 2, RoundingMode.HALF_UP) : rate;
         int inserted = db.sql("""
-                INSERT INTO shift (id, point_id, shift_date, position, employee, kind, start_time, end_time, rate, pay, job_id, job_name)
-                VALUES (:id, :point, :date, :position, :employee, :kind, :start, :end, :rate, :pay, :job, :name)
+                INSERT INTO shift (id, point_id, shift_date, position, member_id, kind, start_time, end_time, rate, pay, job_id)
+                VALUES (:id, :point, :date, :position, :member, :kind, :start, :end, :rate, :pay, :job)
                 ON CONFLICT (point_id, shift_date, position) DO NOTHING
                 """).param("id", UUID.randomUUID()).param("point", point.id()).param("date", date)
-                .param("position", request.position()).param("employee", employee).param("kind", request.kind())
+                .param("position", request.position()).param("member", member).param("kind", kind)
                 .param("start", start).param("end", end).param("rate", rate).param("pay", pay)
-                .param("job", paidAs.id()).param("name", paidAs.name()).update();
+                .param("job", paidAs.id()).update();
         if (inserted == 0) throw ApiError.conflict("Место на эту дату уже занято.");
-        return access.owner() && job != null ? settings.withEmployeeRole(employee, job.id()) : settings;
     }
 
 }

@@ -5,3 +5,33 @@ databaseChangeLog:
   - include:
       file: 002-support.sql
       relativeToChangelogFile: true
+  - include:
+      file: 003-employee-login.sql
+      relativeToChangelogFile: true
+  - include:
+      file: 004-account-memberships.sql
+      relativeToChangelogFile: true
+  - include:
+      file: 005-point-access.sql
+      relativeToChangelogFile: true
+  - include:
+      file: 006-remove-point-login-activity.sql
+      relativeToChangelogFile: true
+  - include:
+      file: 007-remove-support-sender-role.sql
+      relativeToChangelogFile: true
+  - include:
+      file: 008-remove-support-tracking.sql
+      relativeToChangelogFile: true
+  - include:
+      file: 009-remove-shift-job-name.sql
+      relativeToChangelogFile: true
+  - include:
+      file: 010-login-attempt.sql
+      relativeToChangelogFile: true
+  - include:
+      file: 011-global-employee-login.sql
+      relativeToChangelogFile: true
+  - include:
+      file: 012-payroll-calculations.sql
+      relativeToChangelogFile: true

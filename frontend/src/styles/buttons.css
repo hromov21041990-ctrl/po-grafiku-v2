@@ -1,0 +1,11 @@
+:root {
+  --button-height: 36px;
+  --button-padding: 7px 12px;
+  --button-radius: 9px;
+  --button-font-size: 13px;
+  --button-line-height: 1.35;
+}
+
+@media (pointer: coarse) {
+  :root { --button-height: 40px; }
+}

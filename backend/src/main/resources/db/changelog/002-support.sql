@@ -5,8 +5,6 @@ CREATE TABLE service_admin (
     account_id uuid PRIMARY KEY REFERENCES account (id) ON DELETE CASCADE
 );
 
-ALTER TABLE member ADD COLUMN created_at timestamptz NOT NULL DEFAULT now();
-
 CREATE TABLE support_ticket (
     id uuid PRIMARY KEY,
     requester_hash char(64) NOT NULL,
@@ -16,7 +14,7 @@ CREATE TABLE support_ticket (
     title varchar(120) NOT NULL,
     message varchar(4000) NOT NULL,
     contact_email varchar(200) NOT NULL,
-    sender_role varchar(5) NOT NULL,
+    sender_role varchar(11) NOT NULL,
     status varchar(11) NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'in_progress', 'resolved')),
     support_version integer NOT NULL DEFAULT 0,
     created_at timestamptz NOT NULL DEFAULT now(),

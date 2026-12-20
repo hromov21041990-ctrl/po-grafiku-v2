@@ -1,10 +1,11 @@
 const API = '/api/schedule';
 
-export function createScheduleApi(getToken) {
-  function requestApi(action,p={},session=getToken(),signal){
+export function createScheduleApi(getPointId) {
+  function requestApi(action,p,signal){
+   const pointId=action==='memberLogin' ? null : getPointId();
    return fetch(API,{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',signal,
     headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({action,...p,...(session?{transport:{token:session}}:{})})});
+    body:JSON.stringify({action,...(pointId?{pointId}:{}),...p})});
   }
   function apiConnectionError(action,timedOut){
    const signingIn=['memberLogin','emailPoints','emailEnter'].includes(action);
@@ -16,7 +17,7 @@ export function createScheduleApi(getToken) {
    const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),20000);
    try{
     let r;
-    try{r=await requestApi(action,p,getToken(),controller.signal)}
+    try{r=await requestApi(action,p,controller.signal)}
     catch{throw Error(apiConnectionError(action,controller.signal.aborted))}
     const v=await r.json().catch(()=>{if(controller.signal.aborted)throw Error(apiConnectionError(action,true));return null});
     if(!r.ok){const e=Error(v?.error||'Сервер временно недоступен ('+r.status+'). Повторите позже.');e.status=r.status;e.code=v?.code;e.employee=v?.employee;throw e}
@@ -25,5 +26,5 @@ export function createScheduleApi(getToken) {
    }finally{clearTimeout(timeout)}
   }
 
-  return { api, requestApi };
+  return { api };
 }
